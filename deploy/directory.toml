@@ -1,0 +1,38 @@
+# ferrixd-directory. docs/deployment.md explains the steps around this file.
+
+# What operators set as `[reporting] url`. Servers sign its path, so it has to
+# be exactly this; it may contain one, such as https://example.org/directory.
+public_url = "https://directory.example"
+
+# Plain HTTP for a reverse proxy, which adds TLS.
+bind = "127.0.0.1:8080"
+database = "/var/lib/ferrixd-directory/directory.sqlite3"
+
+# Published on every page.
+operator = "Example Association, Example Street 1, 12345 Example"
+contact = "directory@example.org"
+
+# More paragraphs for the page /privacy, separated by empty lines: for example
+# the legal basis, how long the web server keeps its log, and the authority to
+# complain to.
+# privacy_note = """…"""
+
+# Show listings only after `ferrixd-directory approve`. The pages say which.
+review = true
+
+# Proxies whose X-Forwarded-For is believed. Without the right address here, all
+# servers together have one limit.
+trusted_proxies = ["127.0.0.1", "::1"]
+
+# Accept only servers with a token (`[reporting] token_env` there). Names an
+# environment variable that holds them, separated by commas.
+# token_env = "DIRECTORY_TOKENS"
+
+[limits]
+per_address_hour = 120
+per_key_hour = 30
+new_keys_per_network_day = 10
+
+[verify]
+timeout_secs = 10
+per_target_hour = 12

@@ -1,7 +1,7 @@
 //! The HTTP side: the three requests of the protocol, and what is public.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -15,7 +15,7 @@ use axum::routing::{get, post, put};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio::sync::Notify;
-use tracing::error;
+use tracing::{error, warn};
 
 use crate::address::{client, network};
 use crate::config::Config;
@@ -187,6 +187,10 @@ async fn signed(
         .iter()
         .filter_map(|v| v.to_str().ok())
         .collect();
+    if forwarded.is_empty() && app.config.trusted_proxies.contains(&peer.ip()) {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| warn!("the proxy sends no X-Forwarded-For: all servers share one limit"));
+    }
     let from = client(peer.ip(), &forwarded, &app.config.trusted_proxies);
     let too_many = Refused(
         StatusCode::TOO_MANY_REQUESTS,

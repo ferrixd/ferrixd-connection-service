@@ -4,8 +4,21 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
+
+/// What the service answers, below the path of `public_url` and without it.
+pub const ROUTES: [&str; 9] = [
+    "/",
+    "/stats",
+    "/privacy",
+    "/style.css",
+    "/health",
+    "/v1/heartbeat",
+    "/v1/listing",
+    "/v1/listings",
+    "/v1/stats",
+];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -126,6 +139,19 @@ impl Config {
             !self.public_url.contains(['?', '#', ' ', '"', '<', '>']),
             "public_url may have a path, but no query or fragment"
         );
+        let base = self.base_path();
+        ensure!(
+            !base.contains(['{', '}', '*']),
+            "the path of public_url may not contain braces or asterisks"
+        );
+        // With a proxy that cuts the path off, nobody could tell the two apart.
+        let overlap = ROUTES
+            .iter()
+            .find(|route| **route == base || ROUTES.iter().any(|r| **route == format!("{base}{r}")))
+            .filter(|_| !base.is_empty());
+        if let Some(route) = overlap {
+            bail!("public_url cannot have the path {base}: the service itself uses {route}");
+        }
         ensure!(
             !self.operator.trim().is_empty() && !self.contact.trim().is_empty(),
             "operator and contact are needed: people have to know who runs the service"

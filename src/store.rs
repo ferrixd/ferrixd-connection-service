@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::report::{CLOCK_SKEW, Heartbeat, Key, Listing};
 use crate::{DAY, HOUR, MINUTE};
@@ -181,10 +181,7 @@ impl Store {
             return Ok(Outcome::Replayed);
         }
         if blocked(&tx, &listing.instance, &listing.host())? {
-            tx.execute(
-                "DELETE FROM listings WHERE instance = ?1",
-                [&listing.instance],
-            )?;
+            remove(&tx, &listing.instance, timestamp, now)?;
             tx.commit()?;
             return Ok(Outcome::Blocked);
         }
@@ -266,11 +263,12 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Do not check a listing before `until`.
-    pub fn postpone(&self, instance: &str, until: i64) -> Result<()> {
+    /// Do not check a listing before `until`, if the address is still the same.
+    pub fn postpone(&self, entry: &Entry, until: i64) -> Result<()> {
+        let Listing { address, tls, .. } = &entry.listing;
         self.db().execute(
-            "UPDATE listings SET next_check = ?2 WHERE instance = ?1",
-            params![instance, until],
+            "UPDATE listings SET next_check = ?4 WHERE instance = ?1 AND address = ?2 AND tls = ?3",
+            params![entry.instance, address, tls, until],
         )?;
         Ok(())
     }
@@ -305,27 +303,19 @@ impl Store {
     }
 
     /// Approve a listing as it is now, if it is still what the caller saw.
-    /// `None`: there is no such listing.
+    /// `None`: there is no such listing. The service may write meanwhile, so
+    /// that one statement has to compare and approve.
     pub fn approve(&self, instance: &str, fingerprint: Option<&str>) -> Result<Option<bool>> {
         let db = self.db();
-        let current: Option<String> = db
-            .query_row(
-                "SELECT fingerprint FROM listings WHERE instance = ?1",
-                [instance],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(current) = current else {
-            return Ok(None);
-        };
-        if fingerprint.is_some_and(|seen| !current.starts_with(seen)) {
-            return Ok(Some(false));
-        }
-        db.execute(
-            "UPDATE listings SET approved = ?2 WHERE instance = ?1 AND fingerprint = ?2",
-            [instance, &current],
+        let approved = db.execute(
+            "UPDATE listings SET approved = fingerprint
+             WHERE instance = ?1 AND (?2 IS NULL OR substr(fingerprint, 1, length(?2)) = ?2)",
+            params![instance, fingerprint],
         )?;
-        Ok(Some(true))
+        let exists = db
+            .prepare_cached("SELECT 1 FROM listings WHERE instance = ?1")?
+            .exists([instance])?;
+        Ok((approved > 0 || exists).then_some(approved > 0))
     }
 
     /// Block an instance or a host with its subdomains, and delete what they
@@ -338,11 +328,12 @@ impl Store {
         )?;
         let mut deleted = 0;
         for entry in self.all()? {
-            if blocked(&self.db(), &entry.instance, &entry.listing.host())? {
-                deleted += self
-                    .db()
-                    .execute("DELETE FROM listings WHERE instance = ?1", [entry.instance])?;
+            let mut db = self.db();
+            let tx = db.transaction()?;
+            if blocked(&tx, &entry.instance, &entry.listing.host())? {
+                deleted += remove(&tx, &entry.instance, 0, now)?;
             }
+            tx.commit()?;
         }
         Ok(deleted)
     }
@@ -411,6 +402,17 @@ impl Store {
         db.execute("DELETE FROM removed WHERE at <= ?1", [now - 3 * CLOCK_SKEW])?;
         Ok((listings, instances))
     }
+}
+
+/// Delete a listing. Neither its last request nor one from `timestamp` can be
+/// replayed afterwards.
+fn remove(tx: &Transaction<'_>, instance: &str, timestamp: i64, now: i64) -> Result<usize> {
+    tx.execute(
+        "INSERT OR REPLACE INTO removed
+            SELECT instance, max(last_timestamp, ?2), ?3 FROM listings WHERE instance = ?1",
+        params![instance, timestamp, now],
+    )?;
+    Ok(tx.execute("DELETE FROM listings WHERE instance = ?1", [instance])?)
 }
 
 fn blocked(db: &Connection, instance: &str, host: &str) -> Result<bool> {
@@ -504,6 +506,11 @@ mod tests {
         put(&store, 1, "victim.example:1", NOW + 1);
         store.checked(&earlier, &Ok(Some(true)), NOW + 2).unwrap();
         assert_eq!(shown(&store, false, NOW + 2), 0);
+        store.postpone(&earlier, NOW + HOUR).unwrap();
+        assert_eq!(store.due(NOW + 2, 1).unwrap().len(), 1);
+        let current = store.due(NOW + 2, 1).unwrap().remove(0);
+        store.postpone(&current, NOW + HOUR).unwrap();
+        assert!(store.due(NOW + 2, 1).unwrap().is_empty());
     }
 
     #[test]
@@ -582,6 +589,22 @@ mod tests {
         assert_eq!(store.blocks().unwrap().len(), 2);
         assert!(store.unblock("bad.example").unwrap());
         assert_eq!(put(&store, 3, "bad.example:1", NOW + 1), Outcome::Stored);
+    }
+
+    #[test]
+    fn a_block_does_not_open_the_way_for_a_replay() {
+        let store = Store::in_memory().unwrap();
+        put(&store, 1, "a.example:1", NOW);
+        store.block("bad.example", "spam", NOW).unwrap();
+        // Deleted because the new address is blocked.
+        assert_eq!(put(&store, 1, "bad.example:1", NOW + 1), Outcome::Blocked);
+        assert_eq!(put(&store, 1, "a.example:1", NOW), Outcome::Replayed);
+        assert_eq!(put(&store, 1, "a.example:1", NOW + 2), Outcome::Stored);
+        // Deleted by the block.
+        assert_eq!(store.block("a.example", "spam", NOW + 2).unwrap(), 1);
+        store.unblock("a.example").unwrap();
+        assert_eq!(put(&store, 1, "a.example:1", NOW + 2), Outcome::Replayed);
+        assert_eq!(put(&store, 1, "a.example:1", NOW + 3), Outcome::Stored);
     }
 
     #[test]

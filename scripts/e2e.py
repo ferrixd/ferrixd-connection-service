@@ -111,13 +111,13 @@ tags = ["test"]
             return [row[0] for row in db.execute("SELECT body FROM heartbeats")]
 
     logs = [(work / "directory.log").open("w"), (work / "ferrixd.log").open("w")]
-    processes = [
-        subprocess.Popen([str(directory), "--config", str(work / "directory.toml"), "run"], stderr=logs[0]),
-        subprocess.Popen(
-            [str(ferrixd), "run", "--config", str(work / "ferrixd.toml")], cwd=work, stdout=logs[1], stderr=logs[1]
-        ),
-    ]
+    processes: list[subprocess.Popen] = []
     try:
+        for command, log in (
+            ([str(directory), "--config", str(work / "directory.toml"), "run"], logs[0]),
+            ([str(ferrixd), "run", "--config", str(work / "ferrixd.toml")], logs[1]),
+        ):
+            processes.append(subprocess.Popen(command, cwd=work, stdout=log, stderr=log))
         wait_for("both run", lambda: listens(web) and listens(irc), 20)
         # The checks run at once after the report, over TLS with the
         # certificate that ferrixd signed itself.

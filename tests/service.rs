@@ -334,6 +334,34 @@ async fn the_proxy_says_who_asks() {
     assert_eq!(from("192.0.2.9", "192.0.2.4").await, 429);
 }
 
+#[test]
+fn a_base_path_that_is_also_a_route_is_refused() {
+    let config = |base: &str| {
+        Config::parse(&format!(
+            "public_url = \"https://d.example{base}\"\ndatabase = \"x\"\noperator = \"A\"\ncontact = \"b\"\n"
+        ))
+    };
+    for base in ["/v1", "/stats", "/health/", "/v1/listing", "/{a}", "/a*"] {
+        assert!(config(base).is_err(), "{base}");
+    }
+    // Overlapping routes would panic here.
+    for base in [
+        "",
+        "/",
+        "/irc",
+        "/v1/irc",
+        "/v2",
+        "/irc/v1",
+        "/irc/stats",
+        "/~a.b-c",
+    ] {
+        let store = Arc::new(Store::in_memory().unwrap());
+        drop(router(
+            App::new(config(base).unwrap(), store, || NOW).unwrap(),
+        ));
+    }
+}
+
 #[tokio::test]
 async fn the_base_path_is_signed_and_may_be_cut_off() {
     let service = service("public_url = \"https://d.example/irc\"\n");

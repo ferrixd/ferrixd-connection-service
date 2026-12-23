@@ -97,7 +97,7 @@ impl Verifier {
             let (entry, result) = done?;
             let result = match result {
                 Err(Failure::TooOften) => {
-                    store.postpone(&entry.instance, now + 10 * MINUTE)?;
+                    store.postpone(&entry, now + 10 * MINUTE)?;
                     continue;
                 }
                 Err(Failure::Problem(problem)) => Err(problem),

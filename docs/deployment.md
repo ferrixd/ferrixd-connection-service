@@ -64,6 +64,9 @@ server {
 }
 ```
 
+The path of `public_url` can be anything but one the service uses itself, such as
+`/v1` or `/stats`; `check` tells.
+
 Turn its access log off for `/v1/heartbeat` and `/v1/listing`, or delete it within
 7 days: the protocol wants the addresses of servers gone by then.
 
@@ -108,7 +111,8 @@ Checks are repeated after 1, 2, 4… minutes, up to every hour.
 ## Backup and updates
 
 ```sh
-sudo -u ferrixd-directory sqlite3 /var/lib/ferrixd-directory/directory.sqlite3 ".backup /var/backups/directory.sqlite3"
+sudo install -d -m 700 -o ferrixd-directory /var/backups/ferrixd-directory      # once
+sudo -u ferrixd-directory sqlite3 /var/lib/ferrixd-directory/directory.sqlite3 ".backup /var/backups/ferrixd-directory/directory.sqlite3"
 ```
 
 What was deleted is still in older backups: keep them for a few days only.

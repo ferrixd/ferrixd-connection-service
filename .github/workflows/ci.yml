@@ -33,7 +33,8 @@ jobs:
       # An action is code from somewhere else: a commit cannot change, a tag can.
       - name: Every action is pinned to a commit
         run: |
-          if grep -rnE '^ *(- )?uses: ' .github/workflows | grep -vE 'uses: [^ ]+@[0-9a-f]{40} # '; then
+          # However YAML lets one write it: what is not in the usual form fails.
+          if grep -rnE "^[^#]*[u]ses[\"']? *:" .github/workflows | grep -vE '[u]ses: "?[^ "]+@[0-9a-f]{40}"? # '; then
             echo '::error::pin these to a commit, with the version in a comment'
             exit 1
           fi

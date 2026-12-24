@@ -1,0 +1,43 @@
+[Unit]
+Description=Directory service for ferrixd
+Documentation=https://github.com/ferrixd/ferrixd-connection-service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ferrixd-directory --config /etc/ferrixd-directory.toml run
+Restart=on-failure
+RestartSec=5
+# For token_env: DIRECTORY_TOKENS=…
+EnvironmentFile=-/etc/ferrixd-directory.env
+
+User=ferrixd-directory
+StateDirectory=ferrixd-directory
+StateDirectoryMode=0700
+UMask=0077
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

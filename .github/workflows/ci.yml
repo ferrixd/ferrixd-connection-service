@@ -1,0 +1,78 @@
+name: ci
+
+# This repository has SHA-256 object IDs, which actions/checkout cannot fetch
+# yet: hence the steps "Check out".
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # New releases of ferrixd have to keep working with the service.
+  schedule:
+    - cron: "43 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      # An action is code from somewhere else: a commit cannot change, a tag can.
+      - name: Every action is pinned to a commit
+        run: |
+          # However YAML lets one write it: what is not in the usual form fails.
+          if grep -rnE "^[^#]*[u]ses[\"']? *:" .github/workflows | grep -vE '[u]ses: "?[^ "]+@[0-9a-f]{40}"? # '; then
+            echo '::error::pin these to a commit, with the version in a comment'
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-22
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  ferrixd:
+    name: with the latest ferrixd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-22
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --release --locked
+      - name: Download the latest ferrixd release
+        run: |
+          file=ferrixd-x86_64-unknown-linux-musl.tar.gz
+          base=https://github.com/ferrixd/ferrixd/releases/latest/download
+          curl -fsSL --retry 3 -O "$base/$file" -O "$base/SHA256SUMS"
+          grep " $file\$" SHA256SUMS | sha256sum -c
+          tar xzf "$file" -C "$RUNNER_TEMP"
+      - run: python3 scripts/e2e.py --ferrixd "$RUNNER_TEMP/ferrixd" --directory target/release/ferrixd-directory
